@@ -7,8 +7,6 @@ import java.util.List;
 
 public class UsuarioDAO {
 
-    // ============ MÉTODOS EXISTENTES ============
-    
     public Usuario login(String email, String password) {
         String sql = "SELECT * FROM Usuario WHERE email = ? AND password = ?";
         
@@ -79,8 +77,6 @@ public class UsuarioDAO {
         return null;
     }
 
-    // ============ MÉTODOS CRUD CORREGIDOS ============
-    
     public boolean insertar(Usuario usuario) {
         String sql = "INSERT INTO Usuario (nombre, email, password, rol) VALUES (?, ?, ?, ?)";
         
@@ -107,17 +103,19 @@ public class UsuarioDAO {
     }
     
     public boolean actualizar(Usuario usuario) {
-        String sql;
+        Connection conn = null;
         PreparedStatement ps = null;
         
-        try (Connection conn = DBConnection.getConnection()) {
-            // Verificar si el email ya existe en OTRO usuario (no el mismo)
-            if (emailExisteEnOtroUsuario(usuario.getEmail(), usuario.getId())) {
+        try {
+            conn = DBConnection.getConnection();
+            
+            // Verificar si el email existe en otro usuario
+            if (emailExisteEnOtroUsuario(conn, usuario.getEmail(), usuario.getId())) {
                 System.out.println("❌ El email " + usuario.getEmail() + " ya está usado por otro usuario");
                 return false;
             }
             
-            // Si tiene nueva contraseña, actualizarla también
+            String sql;
             if (usuario.getPassword() != null && !usuario.getPassword().isEmpty()) {
                 sql = "UPDATE Usuario SET nombre=?, email=?, password=?, rol=? WHERE id_usuario=?";
                 ps = conn.prepareStatement(sql);
@@ -136,23 +134,27 @@ public class UsuarioDAO {
             }
             
             int resultado = ps.executeUpdate();
-            System.out.println("✅ Usuario actualizado: " + resultado + " fila(s) afectada(s)");
+            System.out.println("✅ Usuario actualizado: " + resultado + " fila(s)");
             return resultado > 0;
             
         } catch (SQLException e) {
             System.out.println("❌ Error en actualización: " + e.getMessage());
             e.printStackTrace();
+            return false;
+        } finally {
+            // Cerrar solo el PreparedStatement, no la conexión global
+            try {
+                if (ps != null) ps.close();
+            } catch (SQLException e) {
+                e.printStackTrace();
+            }
         }
-        return false;
     }
     
-    // Método auxiliar para verificar si un email existe en otro usuario
-    private boolean emailExisteEnOtroUsuario(String email, int idUsuarioActual) {
+    private boolean emailExisteEnOtroUsuario(Connection conn, String email, int idUsuarioActual) {
         String sql = "SELECT COUNT(*) FROM Usuario WHERE email = ? AND id_usuario != ?";
         
-        try (Connection conn = DBConnection.getConnection();
-             PreparedStatement ps = conn.prepareStatement(sql)) {
-            
+        try (PreparedStatement ps = conn.prepareStatement(sql)) {
             ps.setString(1, email);
             ps.setInt(2, idUsuarioActual);
             ResultSet rs = ps.executeQuery();
@@ -166,17 +168,51 @@ public class UsuarioDAO {
     }
     
     public boolean eliminar(int id) {
-        String sql = "DELETE FROM Usuario WHERE id_usuario=?";
+        Connection conn = null;
+        PreparedStatement psCitas = null;
+        PreparedStatement psServicios = null;
+        PreparedStatement psUsuario = null;
         
-        try (Connection conn = DBConnection.getConnection();
-             PreparedStatement ps = conn.prepareStatement(sql)) {
+        try {
+            conn = DBConnection.getConnection();
+            conn.setAutoCommit(false);
             
-            ps.setInt(1, id);
-            return ps.executeUpdate() > 0;
+            String sqlCitas = "DELETE FROM Cita WHERE mecanico_id = ?";
+            psCitas = conn.prepareStatement(sqlCitas);
+            psCitas.setInt(1, id);
+            psCitas.executeUpdate();
+            
+            String sqlServicios = "DELETE FROM Servicio WHERE mecanico_id = ?";
+            psServicios = conn.prepareStatement(sqlServicios);
+            psServicios.setInt(1, id);
+            psServicios.executeUpdate();
+            
+            String sqlUsuario = "DELETE FROM Usuario WHERE id_usuario = ?";
+            psUsuario = conn.prepareStatement(sqlUsuario);
+            psUsuario.setInt(1, id);
+            int resultado = psUsuario.executeUpdate();
+            
+            conn.commit();
+            return resultado > 0;
+            
         } catch (SQLException e) {
+            try {
+                if (conn != null) conn.rollback();
+            } catch (SQLException ex) {
+                ex.printStackTrace();
+            }
             e.printStackTrace();
+            return false;
+        } finally {
+            try {
+                if (psCitas != null) psCitas.close();
+                if (psServicios != null) psServicios.close();
+                if (psUsuario != null) psUsuario.close();
+                if (conn != null) conn.setAutoCommit(true);
+            } catch (SQLException e) {
+                e.printStackTrace();
+            }
         }
-        return false;
     }
     
     public List<Usuario> listarTodos() {
@@ -193,7 +229,6 @@ public class UsuarioDAO {
                 u.setNombre(rs.getString("nombre"));
                 u.setEmail(rs.getString("email"));
                 u.setRol(rs.getString("rol"));
-                // No devolvemos la contraseña por seguridad
                 usuarios.add(u);
             }
         } catch (SQLException e) {
